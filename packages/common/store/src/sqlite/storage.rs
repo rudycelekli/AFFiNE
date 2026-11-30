@@ -15,6 +15,7 @@ use crate::error::StoreResult;
 pub struct SqliteDocStorage {
     pub(super) pool: Pool<Sqlite>,
     path: String,
+    pub(super) read_only: bool,
 }
 
 impl SqliteDocStorage {
@@ -35,13 +36,98 @@ impl SqliteDocStorage {
                 .idle_timeout(None)
                 .max_lifetime(None)
                 .connect_lazy_with(base_options);
-            Self { pool, path }
+            Self {
+                pool,
+                path,
+                read_only: false,
+            }
         } else {
             let pool = SqlitePoolOptions::new()
                 .max_connections(4)
                 .connect_lazy_with(base_options.journal_mode(SqliteJournalMode::Wal));
-            Self { pool, path }
+            Self {
+                pool,
+                path,
+                read_only: false,
+            }
         }
+    }
+
+    /// Open an existing SQLite database in read-only mode (`read_only(true)`, `immutable(false)`,
+    /// `create_if_missing(false)`): performs zero migrations and zero compaction writeback while
+    /// preserving standard SHM/WAL visibility so subsequent commits from concurrent writers remain
+    /// immediately observable. For standalone static `.affine` backup archives where zero `-wal` /
+    /// `-shm` sidecar creation is required, call [`Self::open_backup_immutable`] explicitly.
+    pub fn open_read_only(path: impl Into<String>) -> Self {
+        let raw_path = path.into();
+        let path = if raw_path == ":memory:" {
+            raw_path
+        } else {
+            std::fs::canonicalize(&raw_path)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or(raw_path)
+        };
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .read_only(true)
+            .immutable(false)
+            .create_if_missing(false)
+            .busy_timeout(std::time::Duration::from_millis(5_000));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .connect_lazy_with(options);
+        Self {
+            pool,
+            path,
+            read_only: true,
+        }
+    }
+
+    /// Open a standalone static `.affine` / `.db` backup archive with `immutable(true)` and zero
+    /// `-wal` / `-shm` sidecar creation. Rejects active databases that currently have a `-wal` or
+    /// `-shm` sidecar on disk so live writers are never bypassed.
+    pub fn open_backup_immutable(path: impl Into<String>) -> StoreResult<Self> {
+        let raw_path = path.into();
+        if raw_path == ":memory:" {
+            return Err(crate::error::StoreError::InvalidPath(
+                "cannot open :memory: as immutable backup".into(),
+            ));
+        }
+        let path = std::fs::canonicalize(&raw_path)
+            .map(|p| p.to_string_lossy().into_owned())
+            .map_err(|e| crate::error::StoreError::InvalidPath(format!("{raw_path}: {e}")))?;
+        let wal_absent = matches!(
+            std::fs::metadata(format!("{path}-wal")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        );
+        let shm_absent = matches!(
+            std::fs::metadata(format!("{path}-shm")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        );
+        if !wal_absent || !shm_absent {
+            return Err(crate::error::StoreError::InvalidPath(format!(
+                "refusing immutable open while WAL/SHM sidecar exists for {path}"
+            )));
+        }
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .read_only(true)
+            .immutable(true)
+            .create_if_missing(false)
+            .busy_timeout(std::time::Duration::from_millis(5_000));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .connect_lazy_with(options);
+        Ok(Self {
+            pool,
+            path,
+            read_only: true,
+        })
+    }
+
+    /// Return whether this storage handle was opened in strict read-only mode.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// Return the underlying database path string.
