@@ -57,8 +57,8 @@ final class LegacyLocalStorageProbe: NSObject, WKNavigationDelegate {
   static let legacyOrigin = "capacitor://localhost"
   static let probeURLString = "capacitor://localhost/__affine_probe__"
   static let localWorkspaceKey = "affine-local-workspace"
-  nonisolated static let defaultNavigationTimeoutSeconds: TimeInterval = 15.0
-  nonisolated static let defaultEvaluationTimeoutSeconds: TimeInterval = 10.0
+  nonisolated static let defaultNavigationTimeoutSeconds: TimeInterval = 45.0
+  nonisolated static let defaultEvaluationTimeoutSeconds: TimeInterval = 20.0
 
   /// Shared warm WebContent process pool reused across probe calls to avoid cold XPC churn.
   private static let sharedProcessPool = WKProcessPool()
