@@ -225,6 +225,41 @@ impl PlaygroundView {
             return true;
         }
 
+        // Custom `#RRGGBB` input inside the element toolbar color picker.
+        if self.edgeless.authoring.custom_color_editing
+            && let Some((slot, _)) = self.edgeless_element_color_picker.clone()
+        {
+            match key {
+                "escape" => {
+                    self.edgeless.authoring.custom_color_editing = false;
+                    cx.notify();
+                }
+                "enter" => {
+                    self.apply_edgeless_element_action(
+                        super::EdgelessElementAction::ApplyCustomColor(slot),
+                        cx,
+                    );
+                }
+                "backspace" => {
+                    self.edgeless.authoring.custom_color_hex.pop();
+                    cx.notify();
+                }
+                _ => {
+                    if let Some(ch) = e.keystroke.key_char.as_deref() {
+                        for c in ch.chars() {
+                            if (c == '#' || c.is_ascii_hexdigit())
+                                && self.edgeless.authoring.custom_color_hex.len() < 9
+                            {
+                                self.edgeless.authoring.custom_color_hex.push(c);
+                            }
+                        }
+                        cx.notify();
+                    }
+                }
+            }
+            return true;
+        }
+
         // 1. Active inline label editor (Shape / Connector / SurfaceText / Frame title).
         if let Some(ed) = self.edgeless.authoring.label_editor_mut() {
             if ed.composing() || e.prefer_character_input {
